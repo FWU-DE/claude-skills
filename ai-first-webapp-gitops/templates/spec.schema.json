@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.fwu.de/spec.schema.json",
+  "title": "Specification Frontmatter",
+  "description": "YAML frontmatter for docs/specifications/*.md files. One file per feature or domain. Frontmatter holds queryable metadata; the body holds the narrative spec.",
+  "type": "object",
+  "required": ["name", "title", "updated"],
+  "additionalProperties": false,
+  "properties": {
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+      "description": "Kebab-case identifier. Muss mit dem Dateinamen (ohne .md) übereinstimmen."
+    },
+    "title": {
+      "type": "string",
+      "description": "Menschenlesbarer Titel des Features oder der Domain."
+    },
+    "updated": {
+      "type": "string",
+      "format": "date",
+      "description": "Datum der letzten inhaltlichen Änderung (ISO YYYY-MM-DD). Ersetzt die alte Inline-Zeile **Letzte Änderung:**."
+    },
+    "tasks": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+      },
+      "description": "Slugs der Tickets aus docs/tasks/archived/, die zu dieser Spec geführt haben."
+    },
+    "prs": {
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "description": "PR-Nummern (im selben Repo), die diese Spec wesentlich geprägt haben."
+    },
+    "roles": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+      },
+      "description": "Nutzerrollen, die diese Spec adressiert. Spiegelt die Tabelle Berechtigungen & Rollen aus dem Body wider."
+    },
+    "depends_on": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+      },
+      "description": "Andere Spec-Dateien (per name), ohne die diese Spec nicht implementiert/verstanden werden kann."
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Freie Tags zum Gruppieren (z.B. pii, customer-facing, internal-tooling)."
+    }
+  }
+}

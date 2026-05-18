@@ -1,0 +1,119 @@
+name: VIDIS Compliance Check
+# Template — nur für FWU-Projekte mit VIDIS-Relevanz
+# Analysiert PR-Diffs mit Claude auf VIDIS-Prüfkriterien V0.2 (eduCheck digital).
+# Voraussetzung: ANTHROPIC_API_KEY als GitHub Secret.
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'src/**'
+      - 'package.json'
+      - 'next.config.*'
+      - 'Dockerfile'
+      - 'docker-compose*.yml'
+      - '.env.example'
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  vidis-check:
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Get PR diff
+        id: diff
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          DIFF=$(gh pr diff ${{ github.event.pull_request.number }} --patch | head -c 20000)
+          { echo "diff<<DIFF_EOF"; echo "$DIFF"; echo "DIFF_EOF"; } >> "$GITHUB_OUTPUT"
+
+      - name: Analyse VIDIS-Relevanz mit Claude
+        id: analysis
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          DIFF_TEXT: ${{ steps.diff.outputs.diff }}
+        run: |
+          SYSTEM='Du bist ein VIDIS-Compliance-Experte (Prüfkriterien V0.2, eduCheck digital).
+          Analysiere Git-Diffs auf potenziell betroffene VIDIS-Kriterien.
+          Prüfe NUR Kriterien die vom Diff direkt betroffen sind.
+          Bei rein internem Refactoring oder reinen UI-Änderungen ohne Datenverarbeitung antworte mit: "Keine VIDIS-relevanten Änderungen erkannt."
+          Antworte auf Deutsch.
+
+          Relevante Kriterien-IDs:
+          RDS: CDN-379, CUC-371/372/373/374/375/376/377/453, DEV-380/381/466, DSO-383, DIL-356/357/358, DRI-378, EWG-382, IPF-364/365/366/367, KBT-386, AGB-368/369, SPE-370, UBR-387/388, VIN-354, WER-384/385
+          ITS: SHR-362, ENC-359/360/361
+
+          Ausgabeformat (Markdown):
+          ## Betroffene Kriterien
+
+          | Kriterium-ID | Status | Befund |
+          |---|---|---|
+          | RDS-XXX-NNN | PASS / FAIL / MANUELL | Ein-Satz-Befund |
+
+          ## Empfehlungen
+          (nur bei FAIL oder MANUELL — konkrete Maßnahmen)
+
+          Status-Definitionen:
+          - PASS: Anforderung im Code erfüllt
+          - FAIL: Code-Evidenz für Verletzung vorhanden
+          - MANUELL: Nicht allein aus Code prüfbar (z.B. AV-Vertrag, Inhaltsprüfung)'
+
+          PAYLOAD=$(jq -n \
+            --arg system "$SYSTEM" \
+            --arg diff "$DIFF_TEXT" \
+            '{
+              "model": "claude-sonnet-4-6",
+              "max_tokens": 1500,
+              "system": $system,
+              "messages": [{
+                "role": "user",
+                "content": ("Analysiere diesen PR-Diff auf VIDIS-relevante Änderungen:\n\n```diff\n" + $diff + "\n```")
+              }]
+            }')
+
+          HTTP_CODE=$(curl -s -o /tmp/claude-response.json -w "%{http_code}" \
+            https://api.anthropic.com/v1/messages \
+            -H "x-api-key: $ANTHROPIC_API_KEY" \
+            -H "anthropic-version: 2023-06-01" \
+            -H "content-type: application/json" \
+            -d "$PAYLOAD")
+
+          if [ "$HTTP_CODE" != "200" ]; then
+            echo "Claude API Fehler (HTTP $HTTP_CODE):" >&2
+            cat /tmp/claude-response.json >&2
+            ANALYSIS="VIDIS-Analyse nicht verfügbar (API-Fehler $HTTP_CODE — ANTHROPIC_API_KEY prüfen)."
+          else
+            ANALYSIS=$(jq -r '.content[0].text // "Keine Antwort von Claude."' /tmp/claude-response.json)
+          fi
+
+          { echo "analysis_text<<ANALYSIS_EOF"; echo "$ANALYSIS"; echo "ANALYSIS_EOF"; } >> "$GITHUB_OUTPUT"
+
+      - name: Post or update VIDIS comment
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          MARKER="<!-- vidis-compliance-bot -->"
+          PR_NUMBER="${{ github.event.pull_request.number }}"
+          BODY="${MARKER}
+          ## VIDIS Compliance Check (Claude)
+
+          ${{ steps.analysis.outputs.analysis_text }}
+
+          ---
+          _Automatische Analyse — non-blocking. Manuelle Prüfung bei FAIL/MANUELL erforderlich._
+          _Modell: claude-sonnet-4-6 | Kriterien: VIDIS V0.2_"
+
+          EXISTING=$(gh api "repos/${{ github.repository }}/issues/${PR_NUMBER}/comments" \
+            --jq ".[] | select(.body | startswith(\"${MARKER}\")) | .id" | head -1)
+          [ -n "$EXISTING" ] && gh api -X DELETE "repos/${{ github.repository }}/issues/comments/${EXISTING}"
+          gh pr comment "$PR_NUMBER" --body "$BODY"

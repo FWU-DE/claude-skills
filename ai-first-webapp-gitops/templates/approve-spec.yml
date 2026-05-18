@@ -1,0 +1,157 @@
+name: Spec Status Update
+# UI-Aktivierung für Spec-Dateien in docs/specs/.
+# Aufruf: Actions → "Spec Status Update" → Run workflow
+# Erstellt einen PR mit Status-Änderung + History-Eintrag.
+# Merge des PRs triggert task-auto-implement / spec-auto-implement wenn Status = Approved.
+# Anpassen: spec_file-Pfad und Status-Optionen auf das Projekt abstimmen.
+
+on:
+  workflow_dispatch:
+    inputs:
+      spec_file:
+        description: 'Spec-Datei (z.B. docs/specs/EPIC-001-auth.md)'
+        required: true
+        type: string
+      new_status:
+        description: 'Neuer Status'
+        required: true
+        type: choice
+        options:
+          - In Review
+          - Approved
+          - In Progress
+          - Done
+      comment:
+        description: 'Kommentar (optional, erscheint in der Status-Historie der Spec)'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate and extract metadata
+        id: meta
+        run: |
+          SPEC="${{ inputs.spec_file }}"
+          [ -f "$SPEC" ] || { echo "::error::Datei nicht gefunden: $SPEC"; exit 1; }
+
+          # ← Anpassen: ID-Muster für das Projekt (hier: EPIC-XXX)
+          SPEC_ID=$(basename "$SPEC" | grep -oE 'EPIC-[0-9]+' || true)
+          [ -n "$SPEC_ID" ] || { echo "::error::Kein Spec-ID im Dateinamen gefunden"; exit 1; }
+
+          CURRENT=$(grep '^\*\*Status:\*\*' "$SPEC" | head -1 \
+            | sed 's/\*\*Status:\*\*[[:space:]]*//' | tr -d ' \r\n')
+
+          echo "spec_id=$SPEC_ID"         >> "$GITHUB_OUTPUT"
+          echo "current_status=$CURRENT"  >> "$GITHUB_OUTPUT"
+
+      - name: Update status and history in spec
+        env:
+          SPEC_FILE: ${{ inputs.spec_file }}
+          NEW_STATUS: ${{ inputs.new_status }}
+          ACTOR: ${{ github.actor }}
+          COMMENT: ${{ inputs.comment }}
+        run: |
+          python3 << 'PYEOF'
+          import os, re
+          from datetime import date
+
+          spec_file  = os.environ['SPEC_FILE']
+          new_status = os.environ['NEW_STATUS']
+          actor      = os.environ['ACTOR']
+          comment    = os.environ.get('COMMENT') or '—'
+          today      = date.today().isoformat()
+
+          with open(spec_file) as f:
+              content = f.read()
+
+          # Aktualisiere Status-Zeile
+          content = re.sub(
+              r'(\*\*Status:\*\*)\s+[\w][\w ]*',
+              rf'\1 {new_status}',
+              content,
+              count=1
+          )
+
+          # History-Eintrag
+          entry = f'| {today} | {new_status} | @{actor} | {comment} |'
+
+          if '## Status-Historie' in content:
+              lines = content.splitlines()
+              last_row, in_section = -1, False
+              for i, line in enumerate(lines):
+                  if '## Status-Historie' in line:
+                      in_section = True
+                  elif in_section and line.startswith('## '):
+                      in_section = False
+                  if in_section and line.startswith('|') and not line.startswith('|---'):
+                      last_row = i
+              if last_row >= 0:
+                  lines.insert(last_row + 1, entry)
+              content = '\n'.join(lines)
+          else:
+              header = (
+                  '\n\n## Status-Historie\n\n'
+                  '| Datum | Status | Geändert von | Kommentar |\n'
+                  '|---|---|---|---|'
+              )
+              content = content.rstrip('\n') + header + '\n' + entry + '\n'
+
+          with open(spec_file, 'w') as f:
+              f.write(content)
+
+          print(f'Done: Status → {new_status}, history entry added for @{actor}.')
+          PYEOF
+
+      - name: Commit and open PR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          SPEC_ID="${{ steps.meta.outputs.spec_id }}"
+          CURRENT="${{ steps.meta.outputs.current_status }}"
+          NEW="${{ inputs.new_status }}"
+          COMMENT="${{ inputs.comment }}"
+          COMMENT="${COMMENT:-—}"
+
+          git config user.name  "${{ github.actor }}"
+          git config user.email "${{ github.actor_id }}+${{ github.actor }}@users.noreply.github.com"
+
+          BRANCH="chore/approve-${SPEC_ID}-$(date +%Y%m%d%H%M)"
+          git checkout -b "$BRANCH"
+          git add "${{ inputs.spec_file }}"
+          git commit -m "docs(${SPEC_ID}): set Status → ${NEW}"
+          git push origin "$BRANCH"
+
+          APPROVE_NOTE=""
+          if [ "$NEW" = "Approved" ]; then
+            APPROVE_NOTE=$'\n> ⚡ **Nach dem Merge** startet automatisch der Implementierungs-Agent.'
+          fi
+
+          cat > /tmp/pr-body.md << EOF
+          ## Spec Status Update
+
+          | | |
+          |---|---|
+          | **Spec** | \`${{ inputs.spec_file }}\` |
+          | **Status** | \`${CURRENT}\` → \`${NEW}\` |
+          | **Geändert von** | @${{ github.actor }} |
+          | **Kommentar** | ${COMMENT} |
+          ${APPROVE_NOTE}
+
+          ---
+          _Nur eine Zeile Code-Änderung — kurzes Review genügt._
+          EOF
+
+          gh pr create \
+            --title "docs(${SPEC_ID}): set Status → ${NEW}" \
+            --body-file /tmp/pr-body.md \
+            --base main \
+            --head "$BRANCH" \
+            --label "docs-only"

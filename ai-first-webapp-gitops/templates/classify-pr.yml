@@ -1,0 +1,43 @@
+name: Classify PR
+# Template — Anpassen: labeler.yml muss für das Projekt konfiguriert sein
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/labeler@v5
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check for destructive migrations
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          FILES=$(git diff --name-only origin/main | grep -E 'migrations?/.*\.sql$' || true)
+          if [ -z "$FILES" ]; then
+            echo "No migration files changed."
+            exit 0
+          fi
+          echo "Migration files changed: $FILES"
+          DESTRUCTIVE=$(echo "$FILES" | xargs grep -liE 'DROP\s+(TABLE|COLUMN)|TRUNCATE|DELETE\s+FROM\s+\w+\s*;' 2>/dev/null || true)
+          if [ -n "$DESTRUCTIVE" ]; then
+            echo "Destructive migration detected: $DESTRUCTIVE"
+            gh pr edit "$PR_NUMBER" --add-label "db:destructive"
+          else
+            echo "No destructive statements found."
+          fi

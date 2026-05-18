@@ -1,0 +1,53 @@
+{
+  "version": "1",
+  "skills": [
+    {
+      "name": "fwu-design",
+      "description": "PowerPoint-Präsentationen im FWU Corporate Design erstellen. Nutzt das offizielle FWU-Mastertemplate mit allen 20 Layouts, Schriften und Farben.",
+      "path": "fwu-design",
+      "version": "1.0.0",
+      "tags": ["fwu", "pptx", "design", "powerpoint", "präsentation"],
+      "author": "Jan Renz"
+    },
+    {
+      "name": "bmi-reporting-decks",
+      "description": "BMI-Reporting-Daten via MCP-Server auslesen und als FWU-Slidedecks aufbereiten. Kombiniert bmi-reporting MCP mit dem fwu-design Skill.",
+      "path": "bmi-reporting-decks",
+      "version": "1.0.0",
+      "tags": ["fwu", "bmi", "reporting", "kpi", "pptx", "mcp"],
+      "author": "Jan Renz"
+    },
+    {
+      "name": "vidis-check",
+      "description": "Web-App oder Codebase gegen VIDIS Prüfkriterien V0.2 (eduCheck digital) prüfen — Recht & Datenschutz + IT-Sicherheit.",
+      "path": "vidis-check",
+      "version": "0.1.0",
+      "tags": ["vidis", "educheck", "compliance", "datenschutz", "it-sicherheit"],
+      "author": "Jan Renz"
+    },
+    {
+      "name": "engineering-meetings",
+      "description": "Einheitliche Meeting-Struktur und Kadenz für Engineering-Teams: Architecture Board, Sprint Ceremonies, Event-driven Kommunikation.",
+      "path": "engineering-meetings",
+      "version": "1.0.0",
+      "tags": ["fwu", "meetings", "engineering", "prozess", "agile"],
+      "author": "Jan Renz"
+    },
+    {
+      "name": "ai-first-webapp-gitops",
+      "description": "Entwicklungs- und Betriebsprozess für KI-first Web-Apps mit GitOps: Requirements → Architecture → Dev → Review/QA → Deploy → Monitoring.",
+      "path": "ai-first-webapp-gitops",
+      "version": "1.0.0",
+      "tags": ["fwu", "webapp", "gitops", "nextjs", "development", "ai-first"],
+      "author": "Jan Renz"
+    },
+    {
+      "name": "app-changelog",
+      "description": "CHANGELOG.md im Keep-a-Changelog-Format für Next.js-Apps pflegen. Liest Git-History und PR-Informationen, generiert lesbare Einträge.",
+      "path": "app-changelog",
+      "version": "0.1.0",
+      "tags": ["changelog", "git", "nextjs", "dokumentation"],
+      "author": "Jan Renz"
+    }
+  ]
+}

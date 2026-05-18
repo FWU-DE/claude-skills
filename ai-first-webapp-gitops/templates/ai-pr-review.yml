@@ -1,0 +1,70 @@
+name: AI PR Review
+# Template — Anpassen: System-Prompt auf Projekt-Stack anpassen
+# Voraussetzung: GitHub Models muss in der Org aktiviert sein
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  review:
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Get PR diff
+        id: diff
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          DIFF=$(gh pr diff ${{ github.event.pull_request.number }} --patch | head -c 12000)
+          TRUNCATED=""
+          FULL_LEN=$(gh pr diff ${{ github.event.pull_request.number }} --patch | wc -c)
+          if [ "$FULL_LEN" -gt 12000 ]; then TRUNCATED=" _(Diff gekürzt)_"; fi
+          echo "truncated_note=$TRUNCATED" >> $GITHUB_OUTPUT
+          { echo "diff<<DIFF_EOF"; echo "$DIFF"; echo "DIFF_EOF"; } >> $GITHUB_OUTPUT
+
+      - name: Call GitHub Models API
+        id: review
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # ← System-Prompt auf Projekt-Stack anpassen
+          SYSTEM_PROMPT="Du bist ein erfahrener Code-Reviewer. Antworte auf Deutsch. Sei prägnant. Kein Nitpicking zu Formatierung."
+
+          PAYLOAD=$(jq -n \
+            --arg system "$SYSTEM_PROMPT" \
+            --arg user "Review diesen Diff:\n\`\`\`diff\n${{ steps.diff.outputs.diff }}\n\`\`\`\n\nGib Markdown mit: **Potentielle Probleme**, **Vorschläge**. Leere Abschnitte weglassen." \
+            '{"model":"gpt-4o-mini","messages":[{"role":"system","content":$system},{"role":"user","content":$user}],"max_tokens":1024,"temperature":0.2}')
+
+          RESPONSE=$(curl -s -X POST "https://models.inference.ai.azure.com/chat/completions" \
+            -H "Content-Type: application/json" -H "Authorization: Bearer $GITHUB_TOKEN" -d "$PAYLOAD")
+          { echo "review_text<<REVIEW_EOF"; echo "$RESPONSE" | jq -r '.choices[0].message.content // "Kein Review verfügbar."'; echo "REVIEW_EOF"; } >> $GITHUB_OUTPUT
+
+      - name: Post or update review comment
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          MARKER="<!-- ai-pr-review-bot -->"
+          PR_NUMBER="${{ github.event.pull_request.number }}"
+          BODY="${MARKER}
+          ## AI Review (GitHub Models / GPT-4o-mini)${{ steps.diff.outputs.truncated_note }}
+
+          ${{ steps.review.outputs.review_text }}
+
+          ---
+          _Non-blocking. Human review ist weiterhin erforderlich._"
+
+          EXISTING=$(gh api "repos/${{ github.repository }}/issues/${PR_NUMBER}/comments" \
+            --jq ".[] | select(.body | startswith(\"${MARKER}\")) | .id" | head -1)
+          [ -n "$EXISTING" ] && gh api -X DELETE "repos/${{ github.repository }}/issues/comments/${EXISTING}"
+          gh pr comment "$PR_NUMBER" --body "$BODY"

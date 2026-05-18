@@ -1,0 +1,151 @@
+name: Changelog aktualisieren
+# Template — aktualisiert CHANGELOG.md nach jedem PR-Merge auf main.
+# Claude generiert einen lesbaren Eintrag aus PR-Titel, -Body und Diff.
+# Voraussetzung: ANTHROPIC_API_KEY als GitHub Secret.
+#
+# Anpassen:
+#   changelog_path: Pfad zur CHANGELOG.md (Standard: CHANGELOG.md im Repo-Root)
+#   app_dir:        Arbeitsverzeichnis für pnpm (Standard: . )
+
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  update-changelog:
+    if: github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: PR-Diff holen
+        id: pr
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          PR_NUMBER="${{ github.event.pull_request.number }}"
+          PR_TITLE="${{ github.event.pull_request.title }}"
+          PR_BODY=$(gh pr view "$PR_NUMBER" --json body --jq '.body // ""' | head -c 4000)
+          PR_LABELS=$(gh pr view "$PR_NUMBER" --json labels --jq '[.labels[].name] | join(", ")')
+          DIFF=$(gh pr diff "$PR_NUMBER" --patch | head -c 20000)
+
+          { echo "title<<PR_EOF"; echo "$PR_TITLE"; echo "PR_EOF"; } >> "$GITHUB_OUTPUT"
+          { echo "body<<BODY_EOF"; echo "$PR_BODY"; echo "BODY_EOF"; } >> "$GITHUB_OUTPUT"
+          { echo "labels<<LABELS_EOF"; echo "$PR_LABELS"; echo "LABELS_EOF"; } >> "$GITHUB_OUTPUT"
+          { echo "diff<<DIFF_EOF"; echo "$DIFF"; echo "DIFF_EOF"; } >> "$GITHUB_OUTPUT"
+          echo "number=$PR_NUMBER" >> "$GITHUB_OUTPUT"
+
+      - name: Aktuellen Changelog lesen
+        id: current
+        run: |
+          CHANGELOG_PATH="${{ inputs.changelog_path || 'CHANGELOG.md' }}"
+          if [ -f "$CHANGELOG_PATH" ]; then
+            CONTENT=$(cat "$CHANGELOG_PATH" | head -c 8000)
+          else
+            CONTENT="# Changelog\n\n## [Unreleased]\n"
+          fi
+          { echo "content<<CL_EOF"; echo "$CONTENT"; echo "CL_EOF"; } >> "$GITHUB_OUTPUT"
+
+      - name: Changelog-Eintrag mit Claude generieren
+        id: generate
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          PR_TITLE: ${{ steps.pr.outputs.title }}
+          PR_BODY: ${{ steps.pr.outputs.body }}
+          PR_LABELS: ${{ steps.pr.outputs.labels }}
+          PR_DIFF: ${{ steps.pr.outputs.diff }}
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+          CURRENT_CHANGELOG: ${{ steps.current.outputs.content }}
+        run: |
+          SYSTEM='Du aktualisierst ein CHANGELOG.md im Keep-a-Changelog-Format.
+          Gegeben: PR-Titel, PR-Body, Labels und Git-Diff. Du fügst einen neuen Eintrag ein.
+
+          ## Format-Regeln
+
+          - Einträge aus Nutzerperspektive formulieren (was wurde für den User besser?)
+          - Keine Commit-SHAs, keine Branch-Namen, keine internen Ticket-IDs
+          - PR-Nummer am Zeilenende als (#NR) ist OK
+          - Kategorien (nur verwenden wenn es Einträge gibt):
+            ### Neu        — neue Features
+            ### Geändert   — geänderte Funktionalität
+            ### Behoben    — Bug Fixes
+            ### Entfernt   — gelöschte Features
+            ### Sicherheit — Security-relevante Fixes
+            ### Abhängigkeiten — reine Dependency-Updates (zusammenfassen wenn viele)
+          - `## [Unreleased]` immer erhalten — neuer Eintrag danach
+          - Kein Eintrag für reine CI/CD-Änderungen, Linter-Konfiguration, oder reine Renovate-Bumps ohne funktionale Relevanz
+          - Versionsnummer: falls keine bekannt → `## [Unreleased]` verwenden
+
+          ## Ausgabe
+
+          Gib NUR den vollständigen aktualisierten Inhalt der CHANGELOG.md zurück.
+          Kein erklärender Text davor oder danach.'
+
+          PAYLOAD=$(jq -n \
+            --arg system "$SYSTEM" \
+            --arg title "$PR_TITLE" \
+            --arg body "$PR_BODY" \
+            --arg labels "$PR_LABELS" \
+            --arg diff "$PR_DIFF" \
+            --arg number "$PR_NUMBER" \
+            --arg changelog "$CURRENT_CHANGELOG" \
+            '{
+              "model": "claude-sonnet-4-6",
+              "max_tokens": 4000,
+              "system": $system,
+              "messages": [{
+                "role": "user",
+                "content": ("## Aktuelles CHANGELOG.md\n\n" + $changelog + "\n\n---\n\n## Neu zu integrierender PR\n\n**Titel:** " + $title + "\n**PR-Nummer:** #" + $number + "\n**Labels:** " + $labels + "\n\n**PR-Body:**\n" + $body + "\n\n**Diff (gekürzt):**\n```diff\n" + $diff + "\n```\n\nBitte aktualisiere das CHANGELOG.md.")
+              }]
+            }')
+
+          HTTP_CODE=$(curl -s -o /tmp/claude-response.json -w "%{http_code}" \
+            https://api.anthropic.com/v1/messages \
+            -H "x-api-key: $ANTHROPIC_API_KEY" \
+            -H "anthropic-version: 2023-06-01" \
+            -H "content-type: application/json" \
+            -d "$PAYLOAD")
+
+          if [ "$HTTP_CODE" != "200" ]; then
+            echo "Claude API Fehler (HTTP $HTTP_CODE) — Changelog nicht aktualisiert." >&2
+            cat /tmp/claude-response.json >&2
+            echo "updated=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          NEW_CONTENT=$(jq -r '.content[0].text // ""' /tmp/claude-response.json)
+          if [ -z "$NEW_CONTENT" ]; then
+            echo "Kein Inhalt von Claude — Changelog nicht aktualisiert." >&2
+            echo "updated=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          CHANGELOG_PATH="${{ inputs.changelog_path || 'CHANGELOG.md' }}"
+          echo "$NEW_CONTENT" > "$CHANGELOG_PATH"
+          echo "updated=true" >> "$GITHUB_OUTPUT"
+          echo "path=$CHANGELOG_PATH" >> "$GITHUB_OUTPUT"
+
+      - name: Changelog committen
+        if: steps.generate.outputs.updated == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          CHANGELOG_PATH="${{ steps.generate.outputs.path }}"
+          if git diff --quiet "$CHANGELOG_PATH"; then
+            echo "Keine inhaltlichen Änderungen — nichts zu committen."
+            exit 0
+          fi
+
+          git add "$CHANGELOG_PATH"
+          git commit -m "docs: changelog nach PR #${{ steps.pr.outputs.number }} aktualisiert [skip ci]"
+          git push origin main
+          echo "✓ $CHANGELOG_PATH aktualisiert und gepusht."

@@ -1,0 +1,94 @@
+name: Spec to GitHub Issue
+# Projektspezifischer Caller-Workflow.
+# Erkennt neue Ticket-Dateien in docs/tasks/todo/ und ruft den zentralen
+# reusable-spec-to-issue.yml Workflow aus FWU-DE/skills auf.
+#
+# Einrichten:
+# 1. Diese Datei nach .github/workflows/task-to-issue.yml kopieren
+# 2. Label "copilot-implement" im Repo anlegen (Settings → Labels)
+# 3. assign-copilot.yml ebenfalls einrichten
+# 4. AGENTS.md aus AGENTS.md.template anpassen und im Repo-Root ablegen
+#
+# Anpassen: Falls dein Projekt einen anderen Ticket-Pfad nutzt,
+# paths: und die find/diff-Befehle im detect-Job anpassen.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'docs/tasks/todo/*.md'
+  workflow_dispatch:
+    inputs:
+      task_file:
+        description: 'Task-Datei (optional). Ohne Angabe: alle offenen Tasks prüfen.'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  detect:
+    runs-on: ubuntu-latest
+    outputs:
+      spec_file: ${{ steps.detect.outputs.spec_file }}
+      slug: ${{ steps.detect.outputs.slug }}
+      should_create: ${{ steps.detect.outputs.should_create }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Detect unimplemented task
+        id: detect
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          if [ -n "${{ inputs.task_file }}" ]; then
+            TASK_FILES="${{ inputs.task_file }}"
+          elif [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TASK_FILES=$(find docs/tasks/todo -name '*.md' | sort)
+          else
+            TASK_FILES=$(git diff --name-only --diff-filter=A HEAD~1 HEAD -- 'docs/tasks/todo/*.md' 2>/dev/null || true)
+          fi
+
+          if [ -z "$TASK_FILES" ]; then
+            echo "should_create=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          while IFS= read -r TASK_FILE; do
+            [ -f "$TASK_FILE" ] || continue
+            SLUG=$(basename "$TASK_FILE" .md)
+
+            [ ! -f "docs/tasks/archived/${SLUG}.md" ] || { echo "Skip archived: $SLUG"; continue; }
+
+            BRANCH=$(git ls-remote --heads origin "refs/heads/req/${SLUG}*" | awk '{print $2}' | head -1 || true)
+            [ -z "$BRANCH" ] || { echo "Skip: branch exists ($BRANCH)"; continue; }
+
+            PR_COUNT=$(gh pr list --search "req/${SLUG}" --state open --json number --jq 'length' 2>/dev/null || echo "0")
+            [ "$PR_COUNT" -eq 0 ] || { echo "Skip: open PR exists"; continue; }
+
+            {
+              echo "spec_file=$TASK_FILE"
+              echo "slug=$SLUG"
+              echo "should_create=true"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          done <<< "$TASK_FILES"
+
+          echo "should_create=false" >> "$GITHUB_OUTPUT"
+
+  create-issue:
+    needs: detect
+    if: needs.detect.outputs.should_create == 'true'
+    # Zentrale Logik aus dem Skills-Repo — Änderungen dort gelten für alle Projekte
+    uses: FWU-DE/skills/.github/workflows/reusable-spec-to-issue.yml@main
+    with:
+      spec_file: ${{ needs.detect.outputs.spec_file }}
+      identifier: ${{ needs.detect.outputs.slug }}
+      branch_prefix: req
+    secrets: inherit

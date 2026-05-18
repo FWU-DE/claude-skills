@@ -1,0 +1,23 @@
+name: Auto-assign Copilot
+# Projektspezifischer Caller-Workflow.
+# Ruft den zentralen reusable-assign-copilot.yml Workflow aus FWU-DE/skills auf.
+#
+# Einrichten:
+# 1. Diese Datei nach .github/workflows/assign-copilot.yml kopieren
+# 2. Kein weiteres Setup nötig — kein ANTHROPIC_API_KEY erforderlich
+
+on:
+  issues:
+    types: [labeled]
+
+permissions:
+  issues: write
+
+jobs:
+  assign:
+    if: github.event.label.name == 'copilot-implement'
+    # Zentrale Logik aus dem Skills-Repo — Änderungen dort gelten für alle Projekte
+    uses: FWU-DE/skills/.github/workflows/reusable-assign-copilot.yml@main
+    with:
+      issue_number: ${{ github.event.issue.number }}
+    secrets: inherit

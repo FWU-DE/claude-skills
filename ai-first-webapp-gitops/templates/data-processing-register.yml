@@ -1,0 +1,205 @@
+name: Datenverarbeitungsverzeichnis aktualisieren
+# Template — DSGVO Art. 30 Verarbeitungsverzeichnis automatisch pflegen.
+# Läuft bei PRs, die datenschutzrelevante Code-Pfade ändern (DB-Schema, API-Routen,
+# Auth, externe Dienste). Claude analysiert den Diff und aktualisiert
+# docs/data-processing.md direkt im PR-Branch.
+# Voraussetzung: ANTHROPIC_API_KEY als GitHub Secret.
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+    paths:
+      # Datenbankschema und Migrationen
+      - 'src/db/schema/**'
+      - 'src/db/migrations/**'
+      - 'src/db/functions/**'
+      # API-Endpunkte und Server Actions
+      - 'src/app/api/**'
+      - 'src/**/route.ts'
+      - 'src/**/actions.ts'
+      # Authentifizierung und Autorisierung
+      - 'src/auth/**'
+      # Umgebungsvariablen (neue externe Dienste)
+      - 'src/env/**'
+      - '.env.example'
+      # Server-seitige Datenverarbeitung
+      - 'src/lib/**'
+      - 'src/services/**'
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  update-register:
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref }}
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Get PR diff (relevante Pfade)
+        id: diff
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # Nur die datenschutzrelevanten Dateien im Diff
+          DIFF=$(gh pr diff ${{ github.event.pull_request.number }} --patch \
+            | grep -A 999 'diff --git' \
+            | head -c 24000)
+          { echo "diff<<DIFF_EOF"; echo "$DIFF"; echo "DIFF_EOF"; } >> "$GITHUB_OUTPUT"
+
+          # Prüfe ob docs/data-processing.md schon existiert
+          if [ -f "docs/data-processing.md" ]; then
+            echo "register_exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "register_exists=false" >> "$GITHUB_OUTPUT"
+            mkdir -p docs
+          fi
+
+      - name: Verarbeitungsverzeichnis mit Claude aktualisieren
+        id: update
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          DIFF_TEXT: ${{ steps.diff.outputs.diff }}
+          REGISTER_EXISTS: ${{ steps.diff.outputs.register_exists }}
+        run: |
+          # Aktuellen Stand des Verzeichnisses lesen (falls vorhanden)
+          if [ "$REGISTER_EXISTS" = "true" ]; then
+            CURRENT_REGISTER=$(cat docs/data-processing.md)
+          else
+            CURRENT_REGISTER="(Dokument existiert noch nicht — bitte neu erstellen)"
+          fi
+
+          SYSTEM='Du bist ein DSGVO-Experte und pflegst das Verarbeitungsverzeichnis (Art. 30 DSGVO) eines Softwareprojekts.
+          Deine Aufgabe: Das bestehende Verzeichnis `docs/data-processing.md` auf Basis des PR-Diffs aktualisieren.
+
+          ## Regeln
+
+          1. Ändere NUR Einträge die vom PR-Diff direkt betroffen sind
+          2. Bestehende Einträge die NICHT im Diff vorkommen — unverändert lassen
+          3. Neue Datenverarbeitungsvorgänge ergänzen
+          4. Geänderte Vorgänge aktualisieren
+          5. Gelöschte Vorgänge entfernen (nur wenn eindeutig aus Diff ersichtlich)
+          6. Falls noch kein Verzeichnis existiert: vollständig neu erstellen
+
+          ## Pflichtfelder pro Verarbeitungsvorgang (DSGVO Art. 30)
+
+          Jeder Eintrag muss enthalten:
+          - **Bezeichnung**: Kurzer Name des Vorgangs
+          - **Zweck**: Warum werden die Daten verarbeitet?
+          - **Rechtsgrundlage**: Art. 6 Abs. 1 DSGVO (z.B. lit. b Vertragserfüllung, lit. f berechtigtes Interesse)
+          - **Datenkategorien**: Welche personenbezogenen Daten (z.B. E-Mail, IP-Adresse, Nutzungsverhalten)
+          - **Empfänger**: Interne Empfänger + externe Dienste/Drittanbieter
+          - **Drittlandtransfer**: Ja/Nein + Land + Schutzmaßnahme (falls ja)
+          - **Löschfrist**: Wann werden die Daten gelöscht?
+
+          ## Ausgabeformat
+
+          Gib NUR den vollständigen, aktualisierten Inhalt von `docs/data-processing.md` zurück — kein erklärender Text davor oder danach.
+          Das Dokument beginnt mit einer H1-Überschrift.
+
+          ## Was als Datenverarbeitung gilt
+
+          - Neue Datenbanktabellen oder -spalten mit personenbezogenen Daten
+          - Neue API-Endpunkte die Nutzerdaten lesen/schreiben/übermitteln
+          - Neue externe Dienste (fetch zu Drittdomains, neue env-Variablen für externe APIs)
+          - Neue Authentifizierungs- oder Session-Mechanismen
+          - Neue Logging- oder Audit-Mechanismen mit personenbezogenen Daten
+          - Neue E-Mail- oder Benachrichtigungssysteme
+
+          ## Was KEINE Datenverarbeitung ist (ignorieren)
+
+          - Reine UI-Änderungen ohne Datenfluss
+          - Interne Refactorings ohne neuen Datenzugriff
+          - CSS/Styling-Änderungen
+          - Test-Dateien'
+
+          PAYLOAD=$(jq -n \
+            --arg system "$SYSTEM" \
+            --arg diff "$DIFF_TEXT" \
+            --arg current "$CURRENT_REGISTER" \
+            '{
+              "model": "claude-sonnet-4-6",
+              "max_tokens": 4000,
+              "system": $system,
+              "messages": [{
+                "role": "user",
+                "content": ("## Aktuelles Verarbeitungsverzeichnis\n\n" + $current + "\n\n---\n\n## PR-Diff (datenschutzrelevante Änderungen)\n\n```diff\n" + $diff + "\n```\n\nBitte aktualisiere das Verarbeitungsverzeichnis.")
+              }]
+            }')
+
+          HTTP_CODE=$(curl -s -o /tmp/claude-response.json -w "%{http_code}" \
+            https://api.anthropic.com/v1/messages \
+            -H "x-api-key: $ANTHROPIC_API_KEY" \
+            -H "anthropic-version: 2023-06-01" \
+            -H "content-type: application/json" \
+            -d "$PAYLOAD")
+
+          if [ "$HTTP_CODE" != "200" ]; then
+            echo "Claude API Fehler (HTTP $HTTP_CODE):" >&2
+            cat /tmp/claude-response.json >&2
+            echo "changes_made=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          NEW_CONTENT=$(jq -r '.content[0].text // ""' /tmp/claude-response.json)
+
+          if [ -z "$NEW_CONTENT" ]; then
+            echo "Keine Änderungen am Verarbeitungsverzeichnis notwendig."
+            echo "changes_made=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "$NEW_CONTENT" > docs/data-processing.md
+          echo "changes_made=true" >> "$GITHUB_OUTPUT"
+
+      - name: Änderungen committen
+        if: steps.update.outputs.changes_made == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          if git diff --quiet docs/data-processing.md; then
+            echo "Keine inhaltlichen Änderungen am Verarbeitungsverzeichnis."
+            exit 0
+          fi
+
+          git add docs/data-processing.md
+          git commit -m "docs: Datenverarbeitungsverzeichnis aktualisiert [skip ci]
+
+          Automatisch aktualisiert durch data-processing-register Action.
+          Basis: PR #${{ github.event.pull_request.number }} (${{ github.head_ref }})"
+
+          git push origin HEAD:"${{ github.head_ref }}"
+          echo "✓ docs/data-processing.md committed und gepusht."
+
+      - name: PR-Kommentar posten (bei Änderungen)
+        if: steps.update.outputs.changes_made == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          MARKER="<!-- data-processing-register-bot -->"
+          PR_NUMBER="${{ github.event.pull_request.number }}"
+
+          EXISTING=$(gh api "repos/${{ github.repository }}/issues/${PR_NUMBER}/comments" \
+            --jq ".[] | select(.body | startswith(\"${MARKER}\")) | .id" | head -1)
+          [ -n "$EXISTING" ] && gh api -X DELETE "repos/${{ github.repository }}/issues/comments/${EXISTING}"
+
+          gh pr comment "$PR_NUMBER" --body "${MARKER}
+          ## Datenverarbeitungsverzeichnis aktualisiert
+
+          \`docs/data-processing.md\` wurde automatisch auf Basis der datenschutzrelevanten Änderungen in diesem PR aktualisiert.
+
+          **Bitte prüfen:**
+          - Sind alle neuen Datenverarbeitungsvorgänge vollständig erfasst?
+          - Stimmen Rechtsgrundlagen und Löschfristen?
+          - Sind externe Drittanbieter korrekt dokumentiert?
+
+          _Automatische Analyse — menschliche Prüfung vor dem Merge erforderlich._
+          _Modell: claude-sonnet-4-6_"
