@@ -2,14 +2,6 @@
   "version": "1",
   "skills": [
     {
-      "name": "fwu-design",
-      "description": "PowerPoint-Präsentationen im FWU Corporate Design erstellen. Nutzt das offizielle FWU-Mastertemplate mit allen 20 Layouts, Schriften und Farben.",
-      "path": "fwu-design",
-      "version": "1.0.0",
-      "tags": ["fwu", "pptx", "design", "powerpoint", "präsentation"],
-      "author": "Jan Renz"
-    },
-    {
       "name": "bmi-reporting-decks",
       "description": "BMI-Reporting-Daten via MCP-Server auslesen und als FWU-Slidedecks aufbereiten. Kombiniert bmi-reporting MCP mit dem fwu-design Skill.",
       "path": "bmi-reporting-decks",
