@@ -15,12 +15,15 @@ Oder manuell: Skill-Ordner nach `~/.claude/skills/<name>/` kopieren.
 
 | Skill | Beschreibung | Version |
 |-------|-------------|---------|
-| [`fwu-design`](fwu-design/) | PowerPoint-Präsentationen im FWU Corporate Design | 1.0.0 |
 | [`bmi-reporting-decks`](bmi-reporting-decks/) | BMI-Reporting-Daten → FWU Slidedecks via MCP | 1.0.0 |
 | [`vidis-check`](vidis-check/) | VIDIS Prüfkriterien V0.2 Compliance-Check | 0.1.0 |
 | [`engineering-meetings`](engineering-meetings/) | Meeting-Struktur und Kadenz für Engineering-Teams | 1.0.0 |
 | [`ai-first-webapp-gitops`](ai-first-webapp-gitops/) | Entwicklungs- und Betriebsprozess für KI-first Web-Apps | 1.0.0 |
 | [`app-changelog`](app-changelog/) | CHANGELOG.md im Keep-a-Changelog-Format pflegen | 0.1.0 |
+
+### FWU-Folien und `fwu-design`
+
+Der Skill `fwu-design` und die PowerPoint-Vorlagen werden nur noch im internen Repository [`FWU-DE/skills`](https://github.com/FWU-DE/skills) gepflegt (Zugriff nur für FWU-Mitglieder). `bmi-reporting-decks` setzt diesen Skill voraus.
 
 ## Aufbau eines Skills
 

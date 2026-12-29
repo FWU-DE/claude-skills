@@ -36,7 +36,7 @@ Auch dann, wenn nur ein Schritt erwähnt wird — z.B. nur "Hol mir das KPI-Summ
 > **⚠️ Stolperfalle #2: MCP-Server nicht verbunden.** Wenn die Tools `get_kpi_summary` und `get_reporting_snapshot` nicht in der verfügbaren Tool-Liste auftauchen: Claude Desktop neu starten, damit der Server geladen wird.
 
 1. **MCP-Server `bmi-reporting` muss verbunden sein.**
-2. **Der Skill `fwu-design`** muss verfügbar sein, wenn ein Deck erzeugt werden soll. Dieser Skill ruft ihn implizit auf.
+2. **Der Skill `fwu-design`** muss verfügbar sein, wenn ein Deck erzeugt werden soll. Er liegt im internen Repository `FWU-DE/skills`. Dieser Skill ruft ihn implizit auf.
 
 ## Verfügbare MCP-Tools
 
